@@ -99,6 +99,10 @@ progress store and the question table.
   `main`: install, lint, typecheck, unit tests, then a production build.
 - **CD** — Vercel's GitHub integration deploys a preview of every pushed branch and deploys production
   when `main` changes.
+- **Smoke test** — after every production deployment, `.github/workflows/smoke.yml` checks the live site the
+  way a signed-out visitor would: pages load, the database answers, the sign-in gate and API auth hold, the
+  security headers are sent. It never signs in or changes data. A failure opens a GitHub issue, so you get an
+  email. Run it yourself with `npm run smoke`, or from **Actions → Smoke test → Run workflow**.
 - **Only tested code reaches production** — on GitHub, open **Settings → Rules → Rulesets → New
   branch ruleset**, target `main`, turn on **Require a pull request before merging** and **Require
   status checks to pass**, and add the check **Lint, typecheck, test, build** (it is listed once CI has
