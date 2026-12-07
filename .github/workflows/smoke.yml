@@ -1,0 +1,63 @@
+name: Smoke test
+
+# After Vercel finishes a production deployment, check the live site from the outside, the way a
+# signed-out visitor would: pages load, the database answers, the sign-in gate and the API's auth
+# hold, the security headers are sent. It never signs in or changes anyone's data (scripts/smoke.mjs).
+# When a check fails it opens an issue, so the repository owner gets an email.
+on:
+  deployment_status:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  issues: write # to open an issue when the live site fails a check
+
+# a newer production deployment's check replaces an older one still running; preview events (which
+# skip the job) get a group of their own, so they can never cancel a production check
+concurrency:
+  group: smoke-test-${{ github.event.deployment.environment || github.event_name }}
+  cancel-in-progress: true
+
+jobs:
+  smoke:
+    name: Smoke test the live site
+    # Vercel reports every deployment, previews too: only a finished production one is checked
+    if: github.event_name == 'workflow_dispatch' || (github.event.deployment_status.state == 'success' && github.event.deployment.environment == 'Production')
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    env:
+      SMOKE_URL: https://www.thedreamers.in
+    steps:
+      - name: Check out
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Set up Node.js
+        uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 24
+
+      - name: Give the new deployment a moment to take over the domain
+        if: github.event_name == 'deployment_status'
+        run: sleep 20
+
+      - name: Smoke test
+        # well above the ~80 s a dead site takes to report, and short enough to leave time for the issue
+        timeout-minutes: 5
+        run: node scripts/smoke.mjs
+
+      - name: Open an issue when the live site fails
+        if: failure()
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+        run: |
+          title="Smoke test failed on the live site"
+          body="The smoke test failed after the deployment of ${GITHUB_SHA::7}. Failed checks: $RUN_URL"
+          open=$(gh issue list --repo "$GITHUB_REPOSITORY" --state open --search "\"$title\" in:title" --json number --jq '.[0].number // empty')
+          if [ -n "$open" ]; then
+            gh issue comment "$open" --repo "$GITHUB_REPOSITORY" --body "$body"
+          else
+            gh issue create --repo "$GITHUB_REPOSITORY" --title "$title" --body "$body"
+          fi
