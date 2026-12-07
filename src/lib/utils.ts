@@ -167,7 +167,9 @@ export function dailyIndex(length: number, date = new Date()): number {
 /**
  * Where to send someone after signing in: a path on this site only. URL parsers drop tabs and
  * newlines and read "\\" as "/", so "/%09/evil.example" or "/\\evil.example" would leave the site:
- * any control character, whitespace or backslash is refused, and the result must resolve here.
+ * any control character, whitespace or backslash is refused. Dot segments collapse too
+ * ("/..//evil.example" parses to the path "//evil.example", which a browser reads as another site),
+ * so the cleaned path itself must still start with a single "/" and resolve to this site.
  */
 export function safeNext(raw: string | null | undefined, fallback = "/companies"): string {
   if (!raw || !raw.startsWith("/") || raw.startsWith("//")) return fallback;
@@ -176,7 +178,9 @@ export function safeNext(raw: string | null | undefined, fallback = "/companies"
     const base = "http://same-site.invalid";
     const u = new URL(raw, base);
     if (u.origin !== base) return fallback;
-    return u.pathname + u.search + u.hash;
+    const out = u.pathname + u.search + u.hash;
+    if (out.startsWith("//") || new URL(out, base).origin !== base) return fallback;
+    return out;
   } catch {
     return fallback;
   }

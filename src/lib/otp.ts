@@ -1,4 +1,5 @@
 import "server-only";
+import { randomInt } from "crypto";
 import bcrypt from "bcryptjs";
 import { sendOtpEmail } from "./mailer";
 
@@ -40,7 +41,8 @@ export async function issueOtp(user: {
     return { ok: false, error: "Too many codes requested. Try again in a few minutes.", status: 429 };
   }
 
-  const code = String(Math.floor(100000 + Math.random() * 900000));
+  // a cryptographic random number: Math.random's sequence can be predicted from its outputs
+  const code = String(randomInt(100000, 1000000));
   user.otpHash = await bcrypt.hash(code, 10);
   user.otpExpires = new Date(now + OTP_TTL_MS);
   user.otpSentAt = new Date(now);

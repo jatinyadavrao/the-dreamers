@@ -1,5 +1,7 @@
 # The Dreamers
 
+[![CI](https://github.com/jatinyadavrao/the-dreamers/actions/workflows/ci.yml/badge.svg)](https://github.com/jatinyadavrao/the-dreamers/actions/workflows/ci.yml)
+
 Company-wise LeetCode previous-year questions with progress tracking, a daily question and streak,
 a daily Suvichar, and an admin panel. Built with **Next.js 16 (App Router)**, **MongoDB (Mongoose)**,
 custom **email/password + Google auth** (bcrypt + signed session cookies via `jose`), **Tailwind CSS v4**
@@ -53,7 +55,7 @@ Change the numbers in `RULES`. For page-level flood protection, add a rate limit
 
 ## Setup
 
-1. **Install deps** (Node.js 20.9 or later)
+1. **Install deps** (Node.js 22.12 or later; CI uses 24)
    ```bash
    npm install
    ```
@@ -77,6 +79,31 @@ Change the numbers in `RULES`. For page-level flood protection, add a rate limit
    ```
    Sign up, then to get admin access sign up with an email listed in `ADMIN_EMAILS`.
 
+## Tests
+
+Unit tests use [Vitest](https://vitest.dev) and React Testing Library, as the Next.js docs recommend.
+
+```bash
+npm test             # run once
+npm run test:watch   # re-run on every save
+```
+
+They sit next to the code they test (`*.test.ts`, `*.test.tsx`) and need no database or network:
+the database, email and session are replaced with test doubles. They cover the redirect check after
+sign-in, rate limits, email codes, the verification email, the progress API, streaks, the shared
+progress store and the question table.
+
+## CI/CD
+
+- **CI** — GitHub Actions (`.github/workflows/ci.yml`) checks every pull request and every push to
+  `main`: install, lint, typecheck, unit tests, then a production build.
+- **CD** — Vercel's GitHub integration deploys a preview of every pushed branch and deploys production
+  when `main` changes.
+- **Only tested code reaches production** — on GitHub, open **Settings → Rules → Rulesets → New
+  branch ruleset**, target `main`, turn on **Require a pull request before merging** and **Require
+  status checks to pass**, and add the check **Lint, typecheck, test, build** (it is listed once CI has
+  run at least once). A pull request then cannot be merged, and so cannot deploy, until CI is green.
+
 ## Deploy (Vercel, free tier)
 
 1. Push to GitHub and import the repo in Vercel.
@@ -96,6 +123,7 @@ Change the numbers in `RULES`. For page-level flood protection, add a rate limit
 - `src/lib` — `db.ts`, `session.ts` (JWT cookie), `auth.ts` (guards + admin allowlist),
   `data.ts` (queries), `progress-store.ts` (shared ticks on the client), `streak.ts`, `rate-limit.ts`, `utils.ts`.
 - `scripts/seed.ts` — GitHub → MongoDB importer.
+- `test/` — the Vitest setup; `vitest.config.mts` — its config; `.github/workflows/ci.yml` — CI.
 
 Auth is enforced per-route via `requireUser()` / `requireAdmin()` in each protected page and
 API handler (no middleware).

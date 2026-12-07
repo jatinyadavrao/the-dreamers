@@ -22,7 +22,8 @@ let owner: string | null = null;
 let state: Record<number, ProgressEntry> = EMPTY;
 let inflight: Promise<void> | null = null;
 let version = 0; // bumps on every local change
-const touched = new Map<number, number>(); // question -> version of its last local change
+const touched = new Map<number, number>(); // question -> version of its last local change (loads)
+const fieldTouched = new Map<string, number>(); // "question:field" -> version of that field's last change (rollbacks)
 const queues = new Map<number, Promise<unknown>>(); // question -> its pending saves
 const listeners = new Set<() => void>();
 
@@ -36,6 +37,7 @@ function reset(next: string | null) {
   owner = next;
   state = EMPTY;
   touched.clear();
+  fieldTouched.clear();
   inflight = null;
 }
 
@@ -103,6 +105,8 @@ export function toggleProgress(row: Row, field: Field) {
   state = { ...state, [id]: next };
   version += 1;
   touched.set(id, version);
+  const key = `${id}:${field}`;
+  fieldTouched.set(key, version);
   const mine = version;
   emit();
 
@@ -111,9 +115,9 @@ export function toggleProgress(row: Row, field: Field) {
   const run = (queues.get(id) ?? Promise.resolve()).then(async () => {
     const ok = await post(id, action);
     if (ok || owner !== forOwner) return;
-    // put back only this field, and only if nothing has changed it since
+    // put back only this field, and only if nothing has changed this field since (another field may have)
     const now = state[id];
-    if (now && now[field] === value && touched.get(id) === mine) {
+    if (now && now[field] === value && fieldTouched.get(key) === mine) {
       state = {
         ...state,
         [id]: { ...now, [field]: !value, solvedAt: field === "solved" ? cur.solvedAt : now.solvedAt },
