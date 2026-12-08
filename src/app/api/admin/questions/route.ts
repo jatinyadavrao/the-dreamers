@@ -6,6 +6,7 @@ import { connectDB } from "@/lib/db";
 import { Question } from "@/models/Question";
 import { Company } from "@/models/Company";
 import { escapeRegex, slugify } from "@/lib/utils";
+import { TAGS, clearCache } from "@/lib/cache";
 
 async function guard() {
   const user = await getSession();
@@ -16,6 +17,15 @@ async function guard() {
 async function recount(company: string) {
   const ids = await Question.distinct("leetcodeId", { company });
   await Company.updateOne({ slug: company }, { $set: { questionCount: ids.length } });
+}
+
+/** The cached copies one question row appears in: its company's lists, its problem's panel, the ranking and the counts. */
+function questionTags(company: unknown, leetcodeId: unknown): string[] {
+  const tags: string[] = [TAGS.companyList, TAGS.ranking, TAGS.stats];
+  if (typeof company === "string" && company) tags.push(TAGS.company(company));
+  const n = Number(leetcodeId);
+  if (leetcodeId !== undefined && leetcodeId !== null && Number.isInteger(n)) tags.push(TAGS.question(n));
+  return tags;
 }
 
 export async function GET(req: Request) {
@@ -55,6 +65,7 @@ export async function POST(req: Request) {
     { upsert: true, new: true }
   );
   await recount(b.company);
+  await clearCache(questionTags(b.company, b.leetcodeId));
   return NextResponse.json(doc);
 }
 
@@ -65,7 +76,16 @@ export async function PATCH(req: Request) {
   if (!id) return NextResponse.json({ error: "id required" }, { status: 400 });
   await connectDB();
   if (updates.title) updates.slug = slugify(updates.title);
-  await Question.updateOne({ _id: id }, { $set: updates });
+  // the row as it was, to know which copies showed it
+  const before = await Question.findByIdAndUpdate(id, { $set: updates }).lean<{ company?: string; leetcodeId?: number }>();
+  if (before) {
+    const tags = questionTags(before.company, before.leetcodeId);
+    // an edit can also move the row to another company or problem number
+    if (updates.company !== undefined || updates.leetcodeId !== undefined) {
+      tags.push(...questionTags(updates.company, updates.leetcodeId));
+    }
+    await clearCache(tags);
+  }
   return NextResponse.json({ ok: true });
 }
 
@@ -75,7 +95,8 @@ export async function DELETE(req: Request) {
   const id = new URL(req.url).searchParams.get("id");
   if (!id) return NextResponse.json({ error: "id required" }, { status: 400 });
   await connectDB();
-  const doc = await Question.findByIdAndDelete(id).lean<{ company?: string }>();
+  const doc = await Question.findByIdAndDelete(id).lean<{ company?: string; leetcodeId?: number }>();
   if (doc?.company) await recount(doc.company);
+  if (doc) await clearCache(questionTags(doc.company, doc.leetcodeId));
   return NextResponse.json({ ok: true });
 }

@@ -15,6 +15,9 @@ const nextConfig: NextConfig = {
   allowedDevOrigins: [
     "ds-62a3gjx9--3000.ap-northeast-1.prod.proxy.devspaces.amazon.dev",
   ],
+  // One copy of the cache client for pages and Route Handlers alike: off Vercel it keeps copies in
+  // memory, and an admin edit (a Route Handler) must clear the same memory the pages read.
+  serverExternalPackages: ["@vercel/functions"],
   async headers() {
     return [{ source: "/:path*", headers: securityHeaders }];
   },

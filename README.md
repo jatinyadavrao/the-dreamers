@@ -91,7 +91,8 @@ npm run test:watch   # re-run on every save
 They sit next to the code they test (`*.test.ts`, `*.test.tsx`) and need no database or network:
 the database, email and session are replaced with test doubles. They cover the redirect check after
 sign-in, rate limits, email codes, the verification email, the progress API, streaks, the shared
-progress store and the question table.
+progress store, the question table, and the cache: which reads are cached under which labels, that
+made-up URLs get no copy, and which copies each admin edit clears.
 
 ## CI/CD
 
@@ -114,7 +115,25 @@ progress store and the question table.
 2. Add the same env vars in **Project → Settings → Environment Variables**
    (`MONGODB_URI`, `AUTH_SECRET`, `ADMIN_EMAILS`).
 3. Deploy. The database is already seeded in Atlas, so no re-seed is needed
-   (run `npm run seed` again only if you want to refresh data).
+   (run `npm run seed` again only if you want to refresh data, then press **Clear cache** on `/admin`).
+
+## Caching
+
+Data that is the same for every visitor (the company list, each company's lists, the Questions page
+ranking, each problem's companies, the home page counts, Suvichar, About) is cached in
+[Vercel's Runtime Cache](https://vercel.com/docs/runtime-cache) through `getCache` from
+`@vercel/functions` (`cached` in `src/lib/cache.ts`, used by `src/lib/data.ts`). On Vercel the cache
+is shared by every server in a region. Locally it is the server's memory. The first visit after a deploy
+reads the database and saves a copy, and later visits get that copy for up to 30 days. Pages still render
+on every request, so sign-in redirects and 404s work as before.
+
+- **Admin edits** clear the copies they change, so they show up on the next visit.
+- **`npm run seed`** writes to the database directly, so press **Clear cache** on `/admin` afterwards,
+  or redeploy (every deploy starts with an empty cache).
+- **Not cached:** each user's progress, search, the admin's lists, and anything for a company slug or
+  problem number that is not in the dataset (checked against the cached lists first).
+- **Free plan:** Hobby includes 1M read units and 200K write units a month (8 KB each). Going over
+  costs nothing: the cache pauses until the next period and pages read the database meanwhile.
 
 ## Project structure
 
@@ -125,7 +144,7 @@ progress store and the question table.
   the question table, company charts, dashboard and admin panels.
 - `src/models` — Mongoose models (User, Company, Question, UserProgress, Thought, Profile).
 - `src/lib` — `db.ts`, `session.ts` (JWT cookie), `auth.ts` (guards + admin allowlist),
-  `data.ts` (queries), `progress-store.ts` (shared ticks on the client), `streak.ts`, `rate-limit.ts`, `utils.ts`.
+  `data.ts` (queries, cached), `cache.ts` (the cache and its labels), `progress-store.ts` (shared ticks on the client), `streak.ts`, `rate-limit.ts`, `utils.ts`.
 - `scripts/seed.ts` — GitHub → MongoDB importer.
 - `test/` — the Vitest setup; `vitest.config.mts` — its config; `.github/workflows/ci.yml` — CI.
 

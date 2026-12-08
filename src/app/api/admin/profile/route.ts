@@ -4,6 +4,7 @@ import { getSession } from "@/lib/session";
 import { RULES, rateLimit } from "@/lib/rate-limit";
 import { connectDB } from "@/lib/db";
 import { Profile } from "@/models/Profile";
+import { TAGS, clearCache } from "@/lib/cache";
 
 export async function PATCH(req: Request) {
   const user = await getSession();
@@ -23,5 +24,6 @@ export async function PATCH(req: Request) {
     { $set: set },
     { upsert: true, new: true }
   );
+  await clearCache([TAGS.profile]);
   return NextResponse.json(doc);
 }
