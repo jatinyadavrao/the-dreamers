@@ -1,7 +1,7 @@
 "use client";
 
 import { useState } from "react";
-import { Building2, ListChecks, Quote, User, Shield, Users } from "lucide-react";
+import { Building2, ListChecks, Quote, RefreshCw, User, Shield, Users } from "lucide-react";
 import type { CompanyLite, ThoughtLite, ProfileLite, UserRow } from "@/lib/data";
 import { CompaniesPanel } from "./companies-panel";
 import { QuestionsPanel } from "./questions-panel";
@@ -37,7 +37,7 @@ export function AdminClient({
 
   return (
     <div className="pb-24">
-      <div className="page-in flex items-center gap-4 pt-10 pb-8 lg:pt-14">
+      <div className="page-in flex flex-wrap items-center gap-4 pt-10 pb-8 lg:pt-14">
         <span className="grid h-12 w-12 place-items-center rounded-[8px] border border-line bg-surface text-ink">
           <Shield className="h-5 w-5" aria-hidden />
         </span>
@@ -45,6 +45,7 @@ export function AdminClient({
           <h1 className="text-[clamp(32px,2vw+22px,44px)] leading-[1.05] tracking-[-0.035em]">Admin</h1>
           <p className="text-[15px] text-muted">Manage companies, questions, Suvichar and the About page.</p>
         </div>
+        <ClearCache />
       </div>
 
       <div className="mb-8 grid grid-cols-2 gap-3 sm:grid-cols-4">
@@ -74,6 +75,31 @@ export function AdminClient({
       {tab === "questions" && <QuestionsPanel companies={companies} />}
       {tab === "suvichar" && <ThoughtsPanel initial={initialThoughts} />}
       {tab === "profile" && <ProfilePanel initial={initialProfile} />}
+    </div>
+  );
+}
+
+/** Edits made here refresh their own pages. After `npm run seed`, this makes every page read the database again. */
+function ClearCache() {
+  const [state, setState] = useState<"idle" | "busy" | "done" | "failed">("idle");
+  async function clear() {
+    setState("busy");
+    const res = await fetch("/api/admin/cache", { method: "POST" }).catch(() => null);
+    setState(res?.ok ? "done" : "failed");
+  }
+  return (
+    <div className="flex items-center gap-3 sm:ml-auto">
+      <span role="status" className="text-[14px] text-muted">
+        {state === "done"
+          ? "Cleared. Each page reads the database on its next visit."
+          : state === "failed"
+            ? "Could not clear the cache. Try again."
+            : "After running the seed:"}
+      </span>
+      <button type="button" onClick={clear} disabled={state === "busy"} className="btn btn-secondary btn-sm disabled:opacity-50">
+        <RefreshCw className="h-4 w-4" aria-hidden />
+        {state === "busy" ? "Clearing…" : "Clear cache"}
+      </button>
     </div>
   );
 }

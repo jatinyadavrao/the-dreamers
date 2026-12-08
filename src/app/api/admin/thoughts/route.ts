@@ -4,6 +4,7 @@ import { getSession } from "@/lib/session";
 import { RULES, rateLimit } from "@/lib/rate-limit";
 import { connectDB } from "@/lib/db";
 import { Thought } from "@/models/Thought";
+import { TAGS, clearCache } from "@/lib/cache";
 
 async function guard() {
   const user = await getSession();
@@ -24,6 +25,7 @@ export async function POST(req: Request) {
     author: author || "The Dreamer",
     isFeatured: Boolean(isFeatured),
   });
+  await clearCache([TAGS.thoughts]);
   return NextResponse.json(doc);
 }
 
@@ -39,6 +41,7 @@ export async function PATCH(req: Request) {
   if (category !== undefined) set.category = category;
   if (isFeatured !== undefined) set.isFeatured = Boolean(isFeatured);
   await Thought.updateOne({ _id: id }, { $set: set });
+  await clearCache([TAGS.thoughts]);
   return NextResponse.json({ ok: true });
 }
 
@@ -49,5 +52,6 @@ export async function DELETE(req: Request) {
   if (!id) return NextResponse.json({ error: "id required" }, { status: 400 });
   await connectDB();
   await Thought.findByIdAndDelete(id);
+  await clearCache([TAGS.thoughts]);
   return NextResponse.json({ ok: true });
 }

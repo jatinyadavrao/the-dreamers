@@ -6,6 +6,7 @@ import { connectDB } from "@/lib/db";
 import { Company } from "@/models/Company";
 import { Question } from "@/models/Question";
 import { slugify } from "@/lib/utils";
+import { TAGS, clearCache } from "@/lib/cache";
 
 async function guard() {
   const user = await getSession();
@@ -26,6 +27,8 @@ export async function POST(req: Request) {
     { $set: { name, logoUrl: logoUrl ?? "" }, $setOnInsert: { order: count } },
     { upsert: true, new: true }
   );
+  // the list, the names shown in each problem's panel, and the home page's company count
+  await clearCache([TAGS.companyList, TAGS.companyNames, TAGS.stats]);
   return NextResponse.json(doc);
 }
 
@@ -39,6 +42,7 @@ export async function PATCH(req: Request) {
   if (name !== undefined) set.name = name;
   if (logoUrl !== undefined) set.logoUrl = logoUrl;
   await Company.updateOne({ slug }, { $set: set });
+  await clearCache([TAGS.companyList, TAGS.companyNames]);
   return NextResponse.json({ ok: true });
 }
 
@@ -49,5 +53,7 @@ export async function DELETE(req: Request) {
   if (!slug) return NextResponse.json({ error: "slug required" }, { status: 400 });
   await connectDB();
   await Promise.all([Company.deleteOne({ slug }), Question.deleteMany({ company: slug })]);
+  // its questions are gone too, which changes the ranking, other problems' panels and the counts
+  await clearCache([TAGS.companyList, TAGS.companyNames, TAGS.questions]);
   return NextResponse.json({ ok: true });
 }

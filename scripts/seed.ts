@@ -166,6 +166,7 @@ async function main() {
   }
 
   console.log(`Done. ${total} question rows across ${companyList.length} companies.`);
+  console.log("The live site keeps cached copies: press Clear cache on /admin (or redeploy) to show the new data.");
   process.exit(0);
 }
 

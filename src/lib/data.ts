@@ -1,4 +1,5 @@
 import "server-only";
+import { TAGS, cached } from "./cache";
 import { connectDB } from "./db";
 import { Company } from "@/models/Company";
 import { Question } from "@/models/Question";
@@ -47,16 +48,27 @@ async function memo<T>(key: string, ttlMs: number, fn: () => Promise<T>): Promis
   return value;
 }
 
+/*
+ * Cached reads. Each one keeps a shared copy of its result under its own key (cached, in
+ * src/lib/cache.ts: Vercel's Runtime Cache in production, memory when run locally). The first visit
+ * after a deploy runs the query and saves the copy, later visits are handed that copy for up to 30
+ * days, and admin edits clear the copies they change (TAGS and clearCache). Only data that is the
+ * same for every visitor is cached here, and only for real companies and problems: callers check a
+ * slug or number against a cached list first, so made-up URLs never create copies. Each user's own
+ * progress, search and the admin's lists always read the database.
+ */
+
 export async function getCompanies(): Promise<CompanyLite[]> {
-  await connectDB();
-  const docs = await Company.find({}).sort({ questionCount: -1, name: 1 }).lean();
-  return docs.map((d) => mapCompany(d as Record<string, unknown>));
+  return cached("companies", [TAGS.companyList], async () => {
+    await connectDB();
+    const docs = await Company.find({}).sort({ questionCount: -1, name: 1 }).lean();
+    return docs.map((d) => mapCompany(d as Record<string, unknown>));
+  });
 }
 
+/** One company, looked up in the cached list (a made-up slug answers null and saves nothing). */
 export async function getCompany(slug: string): Promise<CompanyLite | null> {
-  await connectDB();
-  const d = await Company.findOne({ slug }).lean<Record<string, unknown>>();
-  return d ? mapCompany(d) : null;
+  return (await getCompanies()).find((c) => c.slug === slug) ?? null;
 }
 
 function mapQuestion(d: Record<string, unknown>): QuestionLite {
@@ -72,19 +84,25 @@ function mapQuestion(d: Record<string, unknown>): QuestionLite {
   };
 }
 
+/** One company's list for one time period. Call it only with a slug from getCompanies. */
 export async function getCompanyQuestions(slug: string, timeframe: Timeframe): Promise<QuestionLite[]> {
-  await connectDB();
-  // Fall back to whatever timeframe exists if the requested one is empty.
-  let docs = await Question.find({ company: slug, timeframe }).sort({ frequency: -1 }).lean();
-  if (!docs.length) {
-    docs = await Question.find({ company: slug }).sort({ frequency: -1 }).lean();
-  }
-  return docs.map((d) => mapQuestion(d as Record<string, unknown>));
+  return cached(`company:${slug}:${timeframe}`, [TAGS.questions, TAGS.company(slug)], async () => {
+    await connectDB();
+    // Fall back to whatever timeframe exists if the requested one is empty.
+    let docs = await Question.find({ company: slug, timeframe }).sort({ frequency: -1 }).lean();
+    if (!docs.length) {
+      docs = await Question.find({ company: slug }).sort({ frequency: -1 }).lean();
+    }
+    return docs.map((d) => mapQuestion(d as Record<string, unknown>));
+  });
 }
 
+/** The time periods one company has lists for. Call it only with a slug from getCompanies. */
 export async function getAvailableTimeframes(slug: string): Promise<string[]> {
-  await connectDB();
-  return Question.distinct("timeframe", { company: slug });
+  return cached(`timeframes:${slug}`, [TAGS.questions, TAGS.company(slug)], async () => {
+    await connectDB();
+    return (await Question.distinct("timeframe", { company: slug })) as string[];
+  });
 }
 
 export async function searchQuestions(opts: {
@@ -107,44 +125,46 @@ export async function searchQuestions(opts: {
 
 /** Every problem once, with how many companies ask it (all time), most widely asked first. */
 export async function getExploreQuestions(): Promise<ExploreQuestion[]> {
-  await connectDB();
-  const rows = await Question.aggregate<{
-    _id: number;
-    title: string;
-    difficulty: Difficulty;
-    acceptance: number;
-    link: string;
-    frequency: number;
-    company: string;
-    companyCount: number;
-  }>([
-    { $match: { timeframe: "alltime" } },
-    { $sort: { frequency: -1 } },
-    {
-      $group: {
-        _id: "$leetcodeId",
-        title: { $first: "$title" },
-        difficulty: { $first: "$difficulty" },
-        acceptance: { $max: "$acceptance" },
-        link: { $first: "$link" },
-        frequency: { $max: "$frequency" },
-        company: { $first: "$company" },
-        companyCount: { $sum: 1 },
+  return cached("ranking", [TAGS.questions, TAGS.ranking], async () => {
+    await connectDB();
+    const rows = await Question.aggregate<{
+      _id: number;
+      title: string;
+      difficulty: Difficulty;
+      acceptance: number;
+      link: string;
+      frequency: number;
+      company: string;
+      companyCount: number;
+    }>([
+      { $match: { timeframe: "alltime" } },
+      { $sort: { frequency: -1 } },
+      {
+        $group: {
+          _id: "$leetcodeId",
+          title: { $first: "$title" },
+          difficulty: { $first: "$difficulty" },
+          acceptance: { $max: "$acceptance" },
+          link: { $first: "$link" },
+          frequency: { $max: "$frequency" },
+          company: { $first: "$company" },
+          companyCount: { $sum: 1 },
+        },
       },
-    },
-    { $sort: { companyCount: -1, frequency: -1, _id: 1 } },
-  ]);
-  return rows.map((r) => ({
-    leetcodeId: r._id,
-    title: r.title,
-    difficulty: r.difficulty,
-    acceptance: r.acceptance ?? 0,
-    frequency: r.frequency ?? 0,
-    link: r.link ?? "",
-    company: r.company,
-    timeframe: "alltime",
-    companyCount: r.companyCount,
-  }));
+      { $sort: { companyCount: -1, frequency: -1, _id: 1 } },
+    ]);
+    return rows.map((r) => ({
+      leetcodeId: r._id,
+      title: r.title,
+      difficulty: r.difficulty,
+      acceptance: r.acceptance ?? 0,
+      frequency: r.frequency ?? 0,
+      link: r.link ?? "",
+      company: r.company,
+      timeframe: "alltime",
+      companyCount: r.companyCount,
+    }));
+  });
 }
 
 export type QuestionDetail = {
@@ -156,8 +176,24 @@ export type QuestionDetail = {
   companies: { slug: string; name: string; frequency: number; timeframes: string[] }[];
 };
 
+/** Every problem number in the dataset, so a number from a URL can be checked before it is cached. */
+async function getQuestionIds(): Promise<number[]> {
+  return cached("question-ids", [TAGS.questions, TAGS.ranking], async () => {
+    await connectDB();
+    return (await Question.distinct("leetcodeId")) as number[];
+  });
+}
+
 /** Who asks one problem, most often first (all-time frequency, else the best of the others). */
 export async function getQuestionDetail(leetcodeId: number): Promise<QuestionDetail | null> {
+  // a number that is not in the dataset gets no copy of its own
+  if (!(await getQuestionIds()).includes(leetcodeId)) return null;
+  return cached(`question:${leetcodeId}`, [TAGS.questions, TAGS.companyNames, TAGS.question(leetcodeId)], () =>
+    readQuestionDetail(leetcodeId)
+  );
+}
+
+async function readQuestionDetail(leetcodeId: number): Promise<QuestionDetail | null> {
   await connectDB();
   const rows = await Question.find({ leetcodeId }).lean<Record<string, unknown>[]>();
   if (!rows.length) return null;
@@ -248,8 +284,8 @@ export async function quickSearch(raw: string): Promise<SearchResult> {
   };
 }
 
+/** Built from the two cached all-time lists, so a pair of companies needs no copy of its own. */
 export async function compareCompanies(a: string, b: string) {
-  await connectDB();
   const [qa, qb] = await Promise.all([getCompanyQuestions(a, "alltime"), getCompanyQuestions(b, "alltime")]);
   const mapA = new Map(qa.map((q) => [q.leetcodeId, q]));
   const mapB = new Map(qb.map((q) => [q.leetcodeId, q]));
@@ -277,16 +313,18 @@ export type ThoughtLite = {
 };
 
 export async function getThoughts(): Promise<ThoughtLite[]> {
-  await connectDB();
-  const docs = await Thought.find({}).sort({ createdAt: -1 }).lean();
-  return docs.map((d: Record<string, unknown>) => ({
-    id: String(d._id),
-    text: d.text as string,
-    author: (d.author as string) ?? "The Dreamer",
-    category: (d.category as string) ?? "Motivation",
-    isFeatured: Boolean(d.isFeatured),
-    createdAt: (d.createdAt as Date)?.toISOString?.() ?? "",
-  }));
+  return cached("thoughts", [TAGS.thoughts], async () => {
+    await connectDB();
+    const docs = await Thought.find({}).sort({ createdAt: -1 }).lean();
+    return docs.map((d: Record<string, unknown>) => ({
+      id: String(d._id),
+      text: d.text as string,
+      author: (d.author as string) ?? "The Dreamer",
+      category: (d.category as string) ?? "Motivation",
+      isFeatured: Boolean(d.isFeatured),
+      createdAt: (d.createdAt as Date)?.toISOString?.() ?? "",
+    }));
+  });
 }
 
 export async function getFeaturedThought(): Promise<ThoughtLite | null> {
@@ -303,20 +341,22 @@ export type ProfileLite = {
 };
 
 export async function getProfile(): Promise<ProfileLite> {
-  await connectDB();
-  let doc = await Profile.findOne({ key: "singleton" }).lean<Record<string, unknown>>();
-  if (!doc) {
-    const created = await Profile.create({ key: "singleton" });
-    doc = created.toObject();
-  }
-  const d = doc as Record<string, unknown>;
-  return {
-    name: d.name as string,
-    role: d.role as string,
-    bio: d.bio as string,
-    avatarUrl: (d.avatarUrl as string) ?? "",
-    socials: (d.socials as Record<string, string>) ?? {},
-  };
+  return cached("profile", [TAGS.profile], async () => {
+    await connectDB();
+    let doc = await Profile.findOne({ key: "singleton" }).lean<Record<string, unknown>>();
+    if (!doc) {
+      const created = await Profile.create({ key: "singleton" });
+      doc = created.toObject();
+    }
+    const d = doc as Record<string, unknown>;
+    return {
+      name: d.name as string,
+      role: d.role as string,
+      bio: d.bio as string,
+      avatarUrl: (d.avatarUrl as string) ?? "",
+      socials: (d.socials as Record<string, string>) ?? {},
+    };
+  });
 }
 
 export async function getUserStats() {
@@ -352,13 +392,15 @@ export async function getUsers(limit = 500): Promise<UserRow[]> {
   }));
 }
 
-export async function getStats() {
-  await connectDB();
-  const [companies, questions] = await Promise.all([
-    Company.countDocuments({}),
-    Question.distinct("leetcodeId", { timeframe: "alltime" }),
-  ]);
-  return { companies, questions: questions.length };
+export async function getStats(): Promise<{ companies: number; questions: number }> {
+  return cached("stats", [TAGS.questions, TAGS.stats], async () => {
+    await connectDB();
+    const [companies, questions] = await Promise.all([
+      Company.countDocuments({}),
+      Question.distinct("leetcodeId", { timeframe: "alltime" }),
+    ]);
+    return { companies, questions: questions.length };
+  });
 }
 
 /** Per company: how many of its problems this user has solved (any timeframe). */
